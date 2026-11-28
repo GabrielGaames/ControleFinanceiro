@@ -50,12 +50,18 @@ def parse(r):
 def insert(c,r,skip=False):
     desc,cat,tipo,v,d,n,p,conta=parse(r); cents=int(v*100); q,rem=divmod(cents,n); group=uuid.uuid4().hex
     if skip and c.execute('SELECT 1 FROM lancamentos WHERE descricao=%s AND categoria=%s AND tipo=%s AND data=%s AND valor=%s AND total=%s AND parcela=1 AND conta=%s',(desc,cat,tipo,d,Decimal(q+(rem>0))/100,n,conta)).fetchone(): return 0
+    c.execute('INSERT INTO categorias(tipo,nome) VALUES (%s,%s) ON CONFLICT DO NOTHING',(tipo,cat))
     for i in range(n): c.execute('INSERT INTO lancamentos(descricao,categoria,tipo,valor,data,grupo,parcela,total,pagamento,conta) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',(desc,cat,tipo,Decimal(q+(i<rem))/100,addmonth(d,i),group,i+1,n,p,conta))
     return 1
 @app.get('/')
 def index():
-    titles={'inicio':'Início','dashboard':'Dashboard','receitas':'Receitas','despesas':'Despesas','importar':'Importar planilha','relatorios':'Relatórios','categorias':'Categorias e limites','backup':'Backup e restauração'}
+    titles={'inicio':'Início','dashboard':'Dashboard','lancamentos':'Lançamentos','importar':'Importar planilha','relatorios':'Relatórios','categorias':'Categorias e limites','backup':'Backup e restauração'}
     view=request.args.get('aba','inicio')
+    kind=request.args.get('tipo','despesa')
+    if view in ('receitas','despesas'):
+        kind='receita' if view=='receitas' else 'despesa'; view='lancamentos'
+    if kind not in ('receita','despesa'): kind='despesa'
+    if view=='dashboard': view='inicio'
     if view not in titles: view='inicio'
     mes=request.args.get('mes',date.today().strftime('%Y-%m'))
     try: start=date.fromisoformat(mes+'-01')
@@ -65,25 +71,68 @@ def index():
         rows=c.execute('SELECT * FROM lancamentos WHERE data >= %s AND data < %s ORDER BY data DESC,id DESC',(start,end)).fetchall()
         future=c.execute("SELECT COALESCE(sum(valor),0) AS v FROM lancamentos WHERE data >= %s AND tipo='despesa' AND total>1",(end,)).fetchone()['v']
         limits=c.execute('SELECT * FROM limites ORDER BY categoria').fetchall()
+        known=c.execute('SELECT DISTINCT tipo,categoria FROM lancamentos ORDER BY categoria').fetchall()
         hist=c.execute("SELECT to_char(data,'YYYY-MM') AS mes,tipo,sum(valor) AS v FROM lancamentos WHERE data >= %s AND data < %s GROUP BY 1,2 ORDER BY 1",(addmonth(start,-5),end)).fetchall()
     inc=sum((r['valor'] for r in rows if r['tipo']=='receita'),Decimal(0)); exp=sum((r['valor'] for r in rows if r['tipo']=='despesa'),Decimal(0)); cats={}
     for r in rows:
         if r['tipo']=='despesa': cats[r['categoria']]=cats.get(r['categoria'],0)+float(r['valor'])
     alerts=[(r['categoria'],cats.get(r['categoria'],0)/float(r['valor'])*100) for r in limits if cats.get(r['categoria'],0)>=float(r['valor'])*.8]
-    return render_template('index.html',view=view,page_title=titles[view],rows=rows,mes=mes,inc=inc,exp=exp,future=future,cats=cats,alerts=alerts,limits=limits,hist=[dict(mes=r['mes'],tipo=r['tipo'],v=float(r['v'])) for r in hist],today=date.today().isoformat())
+    categories={'receita':[], 'despesa':[]}
+    with db() as c:
+        for r in c.execute('SELECT tipo,nome FROM categorias WHERE ativa ORDER BY nome'):
+            categories[r['tipo']].append(r['nome'])
+    return render_template('index.html',categories=categories,kind=kind,default_date=date.today().isoformat() if start.month==date.today().month and start.year==date.today().year else start.isoformat(),view=view,page_title=titles[view],rows=rows,mes=mes,inc=inc,exp=exp,future=future,cats=cats,alerts=alerts,limits=limits,hist=[dict(mes=r['mes'],tipo=r['tipo'],v=float(r['v'])) for r in hist],today=date.today().isoformat())
 @app.post('/add')
 def add():
     try:
-        with db() as c: insert(c,request.form)
+        r=request.form.to_dict()
+        if r.get('tipo')=='receita': r['parcelas']=1
+        elif r.get('parcelado')!='sim': r['parcelas']=1
+        with db() as c: insert(c,r)
         flash('Lançamento salvo.')
     except Exception: flash('Não foi possível salvar. Confira os dados.')
-    return redirect(url_for('index',aba='receitas' if request.form.get('tipo')=='receita' else 'despesas',mes=request.form.get('data','')[:7]))
+    return redirect(url_for('index',aba='lancamentos',tipo=request.form.get('tipo','despesa'),mes=request.form.get('data','')[:7]))
+@app.post('/edit/<int:id>')
+def edit(id):
+    try:
+        with db() as c:
+            old=c.execute('SELECT * FROM lancamentos WHERE id=%s FOR UPDATE',(id,)).fetchone()
+            if not old: raise ValueError()
+            r=request.form.to_dict(); r.update(tipo=old['tipo'],parcelas=1)
+            desc,cat,t,v,d,n,p,co=parse(r)
+            c.execute('INSERT INTO categorias(tipo,nome) VALUES (%s,%s) ON CONFLICT DO NOTHING',(t,cat))
+            c.execute('UPDATE lancamentos SET descricao=%s,categoria=%s,valor=%s,data=%s,pagamento=%s,conta=%s WHERE id=%s',(desc,cat,v,d,p,co,id))
+        flash('Lançamento atualizado.')
+    except Exception: flash('Não foi possível editar. Confira os dados.')
+    return redirect(url_for('index',aba=request.form.get('aba','inicio'),mes=request.form.get('mes','')))
 @app.post('/delete/<int:id>')
 def delete(id):
     with db() as c:
         if request.form.get('grupo'): c.execute('DELETE FROM lancamentos WHERE grupo=(SELECT grupo FROM lancamentos WHERE id=%s)',(id,))
         else: c.execute('DELETE FROM lancamentos WHERE id=%s',(id,))
+    flash('Lançamento excluído.')
     return redirect(url_for('index',aba=request.form.get('aba','inicio'),mes=request.form.get('mes','')))
+@app.template_filter('brl')
+def brl(v):
+    return 'R$ '+format(v,',.2f').translate(str.maketrans(',.','.,'))
+@app.post('/category')
+def category_add():
+    t=request.form.get('tipo'); name=request.form.get('nome','').strip()
+    if t not in ('receita','despesa') or not name or len(name)>120:
+        flash('Categoria inválida.')
+    else:
+        with db() as c:
+            c.execute('INSERT INTO categorias(tipo,nome,ativa) VALUES (%s,%s,true) ON CONFLICT(tipo,nome) DO UPDATE SET ativa=true',(t,name))
+        flash('Categoria salva.')
+    return redirect(url_for('index',aba='categorias'))
+@app.post('/category/delete')
+def category_delete():
+    t=request.form.get('tipo'); name=request.form.get('nome','')
+    with db() as c:
+        c.execute('UPDATE categorias SET ativa=false WHERE tipo=%s AND nome=%s',(t,name))
+        if t=='despesa': c.execute('DELETE FROM limites WHERE categoria=%s',(name,))
+    flash('Categoria removida da lista. Histórico preservado.')
+    return redirect(url_for('index',aba='categorias'))
 @app.post('/limit')
 def limit():
     try:

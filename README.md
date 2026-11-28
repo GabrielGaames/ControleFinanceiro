@@ -21,3 +21,9 @@ Sem edição direta de lançamentos (exclua e recadastre), despesas recorrentes 
 
 ## Atualização 3.0
 Substitua os arquivos na pasta do repositório existente, preserve .git e as variáveis do Render. Não crie outro Blueprint. Menu lateral com oito abas. Em Backup e restauração, baixe o ZIP integral dos dados do aplicativo (JSON + SHA-256). Guarde em local seguro: não é criptografado. A restauração exige senha e confirmação, substitui lançamentos e limites em uma única transação, preserva grupos de parcelas e recria IDs internos. O ZIP não contém credenciais. Em banco novo, altere DATABASE_URL, aguarde a criação automática das tabelas e restaure o ZIP. Limite de upload 8 MiB e JSON descompactado 32 MiB. Não há agendamento automático. Adicione *.zip e *.dump ao gitignore (já incluso).
+
+## Versão 4
+Formulários separados por tipo, categorias reutilizadas, parcelamento opcional, busca e edição individual. Banco, Blueprint e formato de backup preservados.
+
+## Versão 5
+A aba Lançamentos reúne receitas e despesas. Categorias podem ser adicionadas ou removidas da seleção sem apagar o histórico; remover uma categoria de despesa remove também seu limite. A tabela categorias é criada automaticamente no PostgreSQL. Backups novos incluem categorias ativas e removidas; backups antigos continuam aceitos.
