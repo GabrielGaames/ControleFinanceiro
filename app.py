@@ -54,6 +54,9 @@ def insert(c,r,skip=False):
     return 1
 @app.get('/')
 def index():
+    titles={'inicio':'Início','dashboard':'Dashboard','receitas':'Receitas','despesas':'Despesas','importar':'Importar planilha','relatorios':'Relatórios','categorias':'Categorias e limites','backup':'Backup e restauração'}
+    view=request.args.get('aba','inicio')
+    if view not in titles: view='inicio'
     mes=request.args.get('mes',date.today().strftime('%Y-%m'))
     try: start=date.fromisoformat(mes+'-01')
     except ValueError: start=date.today().replace(day=1); mes=start.strftime('%Y-%m')
@@ -67,27 +70,27 @@ def index():
     for r in rows:
         if r['tipo']=='despesa': cats[r['categoria']]=cats.get(r['categoria'],0)+float(r['valor'])
     alerts=[(r['categoria'],cats.get(r['categoria'],0)/float(r['valor'])*100) for r in limits if cats.get(r['categoria'],0)>=float(r['valor'])*.8]
-    return render_template('index.html',rows=rows,mes=mes,inc=inc,exp=exp,future=future,cats=cats,alerts=alerts,limits=limits,hist=[dict(mes=r['mes'],tipo=r['tipo'],v=float(r['v'])) for r in hist],today=date.today().isoformat())
+    return render_template('index.html',view=view,page_title=titles[view],rows=rows,mes=mes,inc=inc,exp=exp,future=future,cats=cats,alerts=alerts,limits=limits,hist=[dict(mes=r['mes'],tipo=r['tipo'],v=float(r['v'])) for r in hist],today=date.today().isoformat())
 @app.post('/add')
 def add():
     try:
         with db() as c: insert(c,request.form)
         flash('Lançamento salvo.')
     except Exception: flash('Não foi possível salvar. Confira os dados.')
-    return redirect('/')
+    return redirect(url_for('index',aba='receitas' if request.form.get('tipo')=='receita' else 'despesas',mes=request.form.get('data','')[:7]))
 @app.post('/delete/<int:id>')
 def delete(id):
     with db() as c:
         if request.form.get('grupo'): c.execute('DELETE FROM lancamentos WHERE grupo=(SELECT grupo FROM lancamentos WHERE id=%s)',(id,))
         else: c.execute('DELETE FROM lancamentos WHERE id=%s',(id,))
-    return redirect('/')
+    return redirect(url_for('index',aba=request.form.get('aba','inicio'),mes=request.form.get('mes','')))
 @app.post('/limit')
 def limit():
     try:
         with db() as c: c.execute('INSERT INTO limites VALUES (%s,%s) ON CONFLICT(categoria) DO UPDATE SET valor=EXCLUDED.valor',(request.form['categoria'].strip(),money(request.form['valor'])))
         flash('Limite salvo.')
     except Exception: flash('Limite inválido.')
-    return redirect('/')
+    return redirect(url_for('index',aba='categorias'))
 def read_upload(f):
     if f.filename.lower().endswith('.xlsx'):
         w=load_workbook(f,read_only=True,data_only=True); it=w.active.values; headers=[str(x or '').strip().lower() for x in next(it)]; rows=[dict(zip(headers,r)) for r in it if any(x is not None for x in r)]; w.close()
@@ -108,7 +111,7 @@ def upload():
             except Exception: raise ValueError(f'Linha {i}: dados inválidos. Use o modelo.')
         import json
         return render_template('preview.html',rows=clean,payload=json.dumps(clean,ensure_ascii=False))
-    except Exception as e: flash(str(e)); return redirect('/')
+    except Exception as e: flash(str(e)); return redirect(url_for('index',aba='importar'))
 @app.post('/confirm')
 def confirm():
     import json
@@ -119,7 +122,7 @@ def confirm():
             for r in rows: count+=insert(c,r,skip=True)
         flash(f'{count} lançamentos importados; {len(rows)-count} possíveis duplicados ignorados.')
     except Exception: flash('Importação cancelada: dados inválidos.')
-    return redirect('/')
+    return redirect(url_for('index',aba='importar'))
 @app.get('/export')
 def export():
     w=Workbook(); s=w.active; s.title='Lancamentos'; s.append(['descricao','categoria','tipo','valor','data','parcelas','pagamento','conta'])
@@ -128,4 +131,6 @@ def export():
         with db() as c:
             for r in c.execute('SELECT * FROM lancamentos ORDER BY data,id'): s.append([r['descricao'],r['categoria'],r['tipo'],float(r['valor']),r['data'],1,r['pagamento'],r['conta']]); s.cell(s.max_row,1).data_type='s'; s.cell(s.max_row,2).data_type='s'; s.cell(s.max_row,7).data_type='s'; s.cell(s.max_row,8).data_type='s'
     b=io.BytesIO(); w.save(b); return Response(b.getvalue(),mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':'attachment; filename=financeiro.xlsx'})
+from backup import register_backup
+register_backup(app,db)
 if __name__=='__main__': app.run(port=5000)

@@ -1,4 +1,4 @@
-# Meu Financeiro 2.0
+# Games Finance 3.0
 Aplicativo pessoal Flask + PostgreSQL, sem dados pessoais pré-carregados.
 
 ## Publicar no GitHub e Render
@@ -17,4 +17,7 @@ Baixe o modelo na interface. Cabeçalhos: descricao, categoria, tipo (receita/de
 Exportação Excel guarda lançamentos individuais, não preserva grupos de parcelas ou limites. Para backup integral use pg_dump e pg_restore (formato custom): `pg_dump --dbname="$DATABASE_URL" --format=custom --file=financeiro.dump` e `pg_restore --dbname="$NOVA_DATABASE_URL" --no-owner --no-privileges financeiro.dump` em banco vazio. Use URL externa e acesso autorizado ao executar fora do Render. Não envie dumps ao GitHub. Bancos gratuitos podem expirar; faça backup antes disso.
 
 ## Limitações desta versão
-Sem edição direta de lançamentos (exclua e recadastre), despesas recorrentes automáticas, metas independentes, fechamento de fatura de cartão, relatórios anuais ou restauração integral pela interface. Conta/cartão é um campo de classificação. Alertas aparecem no painel, não por push. Saldo é receitas menos despesas do mês, não saldo bancário real. O arquivo original não foi recuperado; esta é uma reconstrução.
+Sem edição direta de lançamentos (exclua e recadastre), despesas recorrentes automáticas, metas independentes, fechamento de fatura de cartão, relatórios anuais. Conta/cartão é um campo de classificação. Alertas aparecem no painel, não por push. Saldo é receitas menos despesas do mês, não saldo bancário real. O arquivo original não foi recuperado; esta é uma reconstrução.
+
+## Atualização 3.0
+Substitua os arquivos na pasta do repositório existente, preserve .git e as variáveis do Render. Não crie outro Blueprint. Menu lateral com oito abas. Em Backup e restauração, baixe o ZIP integral dos dados do aplicativo (JSON + SHA-256). Guarde em local seguro: não é criptografado. A restauração exige senha e confirmação, substitui lançamentos e limites em uma única transação, preserva grupos de parcelas e recria IDs internos. O ZIP não contém credenciais. Em banco novo, altere DATABASE_URL, aguarde a criação automática das tabelas e restaure o ZIP. Limite de upload 8 MiB e JSON descompactado 32 MiB. Não há agendamento automático. Adicione *.zip e *.dump ao gitignore (já incluso).
